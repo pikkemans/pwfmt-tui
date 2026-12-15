@@ -4,6 +4,8 @@ A small terminal UI to set the **sample rate** and **bit depth** of your audio d
 
 Built with [Bubble Tea](https://github.com/charmbracelet/bubbletea) and [Bubbles](https://github.com/charmbracelet/bubbles).
 
+![pwfmt-tui demo: picking a device, choosing a sample rate and bit depth, and the verified result](docs/demo.gif)
+
 ## Features
 
 - Lists all ALSA outputs and inputs, with your default devices on top (★)
