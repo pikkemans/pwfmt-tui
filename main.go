@@ -333,7 +333,14 @@ func (m model) View() string {
 
 // ---------- entry ----------
 
+// version is set at build time by the release workflow (-ldflags "-X main.version=...").
+var version = "dev"
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--version" {
+		fmt.Println("pwfmt-tui", version)
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--list" {
 		devs, err := ListDevices()
 		if err != nil {

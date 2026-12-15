@@ -18,9 +18,18 @@ Built with [Bubble Tea](https://github.com/charmbracelet/bubbletea) and [Bubbles
 
 - PipeWire with WirePlumber 0.5+, managed by systemd user units
 - `pw-dump`, `pw-cat`, `pw-metadata` and `pactl` (normally installed with PipeWire)
-- Go 1.24+ to build
+- Go 1.24+ to build from source
 
 ## Install
+
+Download a binary from the [latest release](https://github.com/pikkemans/pwfmt-tui/releases/latest) (Linux x86_64 and arm64), unpack it and put `pwfmt-tui` somewhere on your `PATH`:
+
+```sh
+tar -xzf pwfmt-tui_*_linux_amd64.tar.gz
+install -m 755 pwfmt-tui_*_linux_amd64/pwfmt-tui ~/.local/bin/
+```
+
+Or with Go:
 
 ```sh
 go install github.com/pikkemans/pwfmt-tui@latest
