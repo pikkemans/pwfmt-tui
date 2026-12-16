@@ -64,7 +64,7 @@ func (i optionItem) Description() string {
 
 func (i optionItem) FilterValue() string { return i.Title() }
 
-// ---------- model ----------
+// ---------- shared messages & commands ----------
 
 type screen int
 
@@ -90,7 +90,57 @@ var km = keys{
 	Quit:    key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
 }
 
+type devicesMsg struct {
+	devs    []Device
+	graph   bool
+	allowed string
+	err     error
+}
+
+type appliedMsg struct {
+	result string
+	err    error
+}
+
+func loadDevicesCmd(b Backend) tea.Cmd {
+	return func() tea.Msg {
+		d, err := b.ListDevices()
+		if err != nil {
+			return devicesMsg{err: err}
+		}
+		return devicesMsg{
+			devs:    d,
+			graph:   b.GraphFollow(),
+			allowed: b.AllowedRates(),
+		}
+	}
+}
+
+func graphCmd(b Backend, on bool) tea.Cmd {
+	return func() tea.Msg {
+		r, err := b.SetGraphFollow(on)
+		return appliedMsg{r, err}
+	}
+}
+
+func graphLabel(on bool) string {
+	if on {
+		return "graph rate follows device"
+	}
+	return "graph rate fixed (resampled)"
+}
+
+func applyCmd(b Backend, d Device, opt *Option) tea.Cmd {
+	return func() tea.Msg {
+		r, err := b.Apply(d, opt)
+		return appliedMsg{r, err}
+	}
+}
+
+// ---------- classic model ----------
+
 type model struct {
+	backend Backend
 	screen  screen
 	devices list.Model
 	options list.Model
@@ -104,42 +154,6 @@ type model struct {
 	status  string
 	isErr   bool
 	w, h    int
-}
-
-type devicesMsg struct {
-	devs []Device
-	err  error
-}
-
-type appliedMsg struct {
-	result string
-	err    error
-}
-
-func loadDevices() tea.Msg {
-	d, err := ListDevices()
-	return devicesMsg{d, err}
-}
-
-func graphCmd(on bool) tea.Cmd {
-	return func() tea.Msg {
-		r, err := SetGraphFollow(on)
-		return appliedMsg{r, err}
-	}
-}
-
-func graphLabel(on bool) string {
-	if on {
-		return "graph rate follows device"
-	}
-	return "graph rate fixed (resampled)"
-}
-
-func applyCmd(d Device, opt *Option) tea.Cmd {
-	return func() tea.Msg {
-		r, err := Apply(d, opt)
-		return appliedMsg{r, err}
-	}
 }
 
 var (
@@ -160,10 +174,11 @@ func newList(title string) list.Model {
 	return l
 }
 
-func initialModel() model {
+func initialModel(b Backend) model {
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
 	return model{
+		backend: b,
 		devices: newList("Audio devices"),
 		options: newList("Sample rate / bit depth"),
 		spinner: sp,
@@ -171,7 +186,7 @@ func initialModel() model {
 	}
 }
 
-func (m model) Init() tea.Cmd { return tea.Batch(loadDevices, m.spinner.Tick) }
+func (m model) Init() tea.Cmd { return tea.Batch(loadDevicesCmd(m.backend), m.spinner.Tick) }
 
 func (m *model) resize() {
 	h := m.h - 4 // status + help lines
@@ -215,7 +230,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status, m.isErr = msg.err.Error(), true
 			return m, nil
 		}
-		m.graph = GraphFollow()
+		m.graph = msg.graph
 		m.devices.Title = "Audio devices · " + graphLabel(m.graph)
 		items := make([]list.Item, len(msg.devs))
 		for i, d := range msg.devs {
@@ -241,7 +256,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.status, m.isErr = "Applied: "+msg.result, false
 		}
-		return m, loadDevices
+		return m, loadDevicesCmd(m.backend)
 
 	case tea.KeyMsg:
 		if key.Matches(msg, km.Quit) {
@@ -256,7 +271,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.busy = true
 				m.busyMsg = "Restarting PipeWire and verifying…"
 				m.status, m.isErr = "", false
-				return m, graphCmd(!m.graph)
+				return m, graphCmd(m.backend, !m.graph)
 			}
 			return m, nil
 		}
@@ -267,7 +282,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case key.Matches(msg, km.Refresh):
 			m.status = ""
-			return m, loadDevices
+			return m, loadDevicesCmd(m.backend)
 		case key.Matches(msg, km.Back) && m.screen == screenOptions:
 			m.screen = screenDevices
 			return m, nil
@@ -286,7 +301,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.busyMsg = "Restarting PipeWire and verifying…"
 				}
 				m.status, m.isErr = "", false
-				return m, applyCmd(m.current, it.opt)
+				return m, applyCmd(m.backend, m.current, it.opt)
 			}
 			return m, nil
 		}
@@ -337,17 +352,35 @@ func (m model) View() string {
 var version = "dev"
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "--version" {
-		fmt.Println("pwfmt-tui", version)
-		return
+	var demo, listMode, hackerman, noBoot bool
+	for _, arg := range os.Args[1:] {
+		switch arg {
+		case "--version":
+			fmt.Println("pwfmt-tui", version)
+			return
+		case "--demo":
+			demo = true
+		case "--list":
+			listMode = true
+		case "--i-am-hackerman":
+			hackerman = true
+		case "--no-boot":
+			noBoot = true
+		}
 	}
-	if len(os.Args) > 1 && os.Args[1] == "--list" {
-		devs, err := ListDevices()
+
+	var backend Backend = liveBackend{}
+	if demo {
+		backend = newDemoBackend()
+	}
+
+	if listMode {
+		devs, err := backend.ListDevices()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		fmt.Printf("Graph: %s (allowed-rates %s)\n\n", graphLabel(GraphFollow()), AllowedRates())
+		fmt.Printf("Graph: %s (allowed-rates %s)\n\n", graphLabel(backend.GraphFollow()), backend.AllowedRates())
 		for _, d := range devs {
 			fmt.Printf("%s\n  %s\n", deviceItem{d}.Title(), deviceItem{d}.Description())
 			for _, o := range d.Options {
@@ -356,7 +389,12 @@ func main() {
 		}
 		return
 	}
-	if _, err := tea.NewProgram(initialModel(), tea.WithAltScreen()).Run(); err != nil {
+
+	var root tea.Model = initialModel(backend)
+	if hackerman {
+		root = initialHackermanModel(backend, noBoot)
+	}
+	if _, err := tea.NewProgram(root, tea.WithAltScreen()).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
